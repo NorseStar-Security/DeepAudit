@@ -7,6 +7,7 @@ import i18n from "@/i18n";
 import { toast } from 'sonner';
 import { logger, LogCategory } from './logger';
 import { sanitizeLogData } from './logRedaction';
+import { extractResponseDetail } from './apiError';
 
 export enum ErrorType {
   NETWORK = 'NETWORK',
@@ -115,9 +116,10 @@ class ErrorHandler {
     // 根据状态码分类
     switch (status) {
       case 400:
+      case 422:
         return {
           type: ErrorType.VALIDATION,
-          message: response.data?.message || i18n.t("common:invalidRequestParameters"),
+          message: extractResponseDetail(response.data) || i18n.t("common:invalidRequestParameters"),
           code: status,
           details: response.data,
           originalError: error,
@@ -176,7 +178,7 @@ class ErrorHandler {
       default:
         return {
           type: ErrorType.API,
-          message: response.data?.message || i18n.t("common:requestFailed", { status }),
+          message: extractResponseDetail(response.data) || i18n.t("common:requestFailed", { status }),
           code: status,
           details: response.data,
           originalError: error,

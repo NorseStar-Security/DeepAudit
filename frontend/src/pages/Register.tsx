@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/shared/api/serverClient';
+import { extractApiErrorMessage } from '@/shared/utils/apiError';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -34,16 +35,8 @@ export default function Register() {
       });
       toast.success(translate("auth:accountCreatedSignInToContinue"));
       navigate('/login');
-    } catch (error: any) {
-      const detail = error.response?.data?.detail;
-      if (Array.isArray(detail)) {
-        const messages = detail.map((err: any) => err.msg || err.message || JSON.stringify(err)).join('; ');
-        toast.error(messages || translate("auth:registrationFailed"));
-      } else if (typeof detail === 'object') {
-        toast.error(detail.msg || detail.message || JSON.stringify(detail));
-      } else {
-        toast.error(detail || translate("auth:registrationFailed"));
-      }
+    } catch (error: unknown) {
+      toast.error(extractApiErrorMessage(error, translate("auth:registrationFailed")));
     } finally {
       setLoading(false);
     }

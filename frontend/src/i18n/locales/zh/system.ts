@@ -149,7 +149,7 @@ export default {
   "outputLanguageLabel": "输出语言",
   "passedMs": "测试通过 ({{duration}}ms){{value2}}",
   "permanentlyDeleteAllData": "删除所有数据（不可恢复）",
-  "privateRelayHelp": "局域网或 HTTP 端点（如 http://192.168.x.x:3000/v1、http://host.docker.internal:11434/v1）须在 .env 的 MODEL_ALLOWED_ENDPOINTS、LLM_BASE_URL 或 OLLAMA_BASE_URL 中配置。",
+  "privateRelayHelp": "局域网或 HTTP 端点（如 http://host.docker.internal:11434/v1 或公网 HTTP Ollama）推荐在 backend/.env 中设置 OLLAMA_BASE_URL（不影响其他公网 HTTPS 中转站）；其他内网中转站请配置到 MODEL_ALLOWED_ENDPOINTS 或 LLM_BASE_URL。",
   "privateRepositoriesRequireATokenForTheirHostingPlatform": "• 私有仓库需要配置对应平台的 Token",
   "projectQuery": "项目数据查询",
   "projects": "{{projects}} 个项目",
@@ -228,5 +228,17 @@ export default {
   "userSettings": "用户配置",
   "userSettingsQuery": "用户配置查询",
   "verifyYourConfiguration": "验证配置是否正确",
-  "warnings": "警告信息"
+  "warnings": "警告信息",
+  "errorCategory_endpoint_blocked": "端点策略 / 白名单拦截",
+  "errorCategory_dns_error": "域名解析失败 (DNS)",
+  "errorCategory_connection": "网络连接失败",
+  "errorCategory_timeout": "请求超时",
+  "errorCategory_auth_invalid_key": "API Key 无效或已过期",
+  "errorCategory_auth_failed": "鉴权失败",
+  "errorCategory_permission_denied": "无权访问该模型",
+  "errorCategory_insufficient_balance": "账户余额或配额不足",
+  "errorCategory_rate_limit": "请求频率超限",
+  "errorCategory_model_not_found": "模型不存在",
+  "errorCategory_invalid_config": "配置参数无效",
+  "errorCategory_unknown": "未知错误"
 };

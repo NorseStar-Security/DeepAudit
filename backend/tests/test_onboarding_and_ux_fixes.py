@@ -1,0 +1,251 @@
+"""Regression tests for onboarding, Compose healthchecks, ZIP extraction, and LLM diagnostics."""
+
+import io
+import socket
+import stat
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import yaml
+from app.api.v1.endpoints import config as config_api
+from app.core.config import Settings
+from app.services.archive import ArchiveError, extract_zip, validate_zip
+from app.services.llm import types as llm_types
+from app.services.llm.adapters.litellm_adapter import LiteLLMAdapter
+from app.services.llm.types import (
+    EndpointPolicyError,
+    LLMError,
+    LLMProvider,
+    trusted_model_endpoint,
+)
+
+
+def _empty_db():
+    db = AsyncMock()
+    db.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+    return db
+
+
+def test_empty_bootstrap_admin_env_vars_normalize_to_none():
+    cfg = Settings(
+        SECRET_KEY="a" * 32,
+        BOOTSTRAP_ADMIN_EMAIL="",
+        BOOTSTRAP_ADMIN_PASSWORD="   ",
+        _env_file=None,
+    )
+    assert cfg.BOOTSTRAP_ADMIN_EMAIL is None
+    assert cfg.BOOTSTRAP_ADMIN_PASSWORD is None
+
+    trimmed = Settings(
+        SECRET_KEY="a" * 32,
+        BOOTSTRAP_ADMIN_EMAIL="  admin@example.com  ",
+        BOOTSTRAP_ADMIN_PASSWORD="strong-bootstrap-password",
+        _env_file=None,
+    )
+    assert trimmed.BOOTSTRAP_ADMIN_EMAIL == "admin@example.com"
+    assert trimmed.BOOTSTRAP_ADMIN_PASSWORD.get_secret_value() == "strong-bootstrap-password"
+
+
+def test_compose_healthchecks_and_env_template_contract():
+    root = Path(__file__).resolve().parents[2]
+    for compose_name in (
+        "docker-compose.yml",
+        "docker-compose.prod.yml",
+        "docker-compose.prod.cn.yml",
+    ):
+        services = yaml.safe_load((root / compose_name).read_text())["services"]
+        assert "healthcheck" in services["backend"], f"{compose_name} missing backend healthcheck"
+        frontend_deps = services["frontend"]["depends_on"]
+        assert frontend_deps["backend"]["condition"] == "service_healthy"
+
+    env_lines = (root / "backend/env.example").read_text().splitlines()
+    for required_key in (
+        "SECRET_KEY=",
+        "BOOTSTRAP_ADMIN_EMAIL=",
+        "BOOTSTRAP_ADMIN_PASSWORD=",
+        "ZIP_MAX_FILE_BYTES=",
+        "ZIP_MAX_EXTRACTED_BYTES=",
+        "ZIP_MAX_ENTRIES=",
+        "ZIP_MAX_COMPRESSION_RATIO=",
+    ):
+        assert any(line.startswith(required_key) for line in env_lines), (
+            f"backend/env.example missing uncommented {required_key}"
+        )
+
+
+@pytest.mark.parametrize(
+    ("url", "env_overrides", "expected_reason", "expected_hint"),
+    [
+        (
+            "http://93.184.216.34:11434/v1",
+            {"ALLOW_CUSTOM_MODEL_ENDPOINTS": True, "MODEL_ALLOWED_ENDPOINTS": ""},
+            "http_not_allowed",
+            "OLLAMA_BASE_URL",
+        ),
+        (
+            "http://192.168.1.20:11434/v1",
+            {"ALLOW_CUSTOM_MODEL_ENDPOINTS": True, "MODEL_ALLOWED_ENDPOINTS": ""},
+            "private_endpoint",
+            "OLLAMA_BASE_URL",
+        ),
+        (
+            "http://host.docker.internal:11434/v1",
+            {"ALLOW_CUSTOM_MODEL_ENDPOINTS": True, "MODEL_ALLOWED_ENDPOINTS": ""},
+            "private_endpoint",
+            "OLLAMA_BASE_URL",
+        ),
+        (
+            "https://api.moonshot.cn",
+            {"ALLOW_CUSTOM_MODEL_ENDPOINTS": True, "MODEL_ALLOWED_ENDPOINTS": ""},
+            "official_host_path_mismatch",
+            "https://api.moonshot.cn/v1",
+        ),
+        (
+            "https://api.kimi.com/coding/v1",
+            {
+                "ALLOW_CUSTOM_MODEL_ENDPOINTS": True,
+                "MODEL_ALLOWED_ENDPOINTS": "http://192.168.1.20:11434/v1",
+            },
+            "allowlist_restricted",
+            "OLLAMA_BASE_URL",
+        ),
+        (
+            "https://relay.example.com/v1",
+            {"ALLOW_CUSTOM_MODEL_ENDPOINTS": False, "MODEL_ALLOWED_ENDPOINTS": ""},
+            "custom_endpoints_disabled",
+            "ALLOW_CUSTOM_MODEL_ENDPOINTS=false",
+        ),
+    ],
+)
+async def test_test_llm_returns_structured_endpoint_blocked_instead_of_422(
+    monkeypatch, url, env_overrides, expected_reason, expected_hint
+):
+    for key, val in env_overrides.items():
+        monkeypatch.setattr(llm_types.settings, key, val)
+
+    with pytest.raises(EndpointPolicyError) as exc:
+        trusted_model_endpoint(url)
+    assert exc.value.reason == expected_reason
+    assert expected_hint in str(exc.value)
+
+    response = await config_api.test_llm_connection(
+        config_api.LLMTestRequest(provider="ollama", apiKey="sk-secret-key-12345", baseUrl=url),
+        _empty_db(),
+        SimpleNamespace(id="owner"),
+    )
+    assert not response.success
+    assert response.debug["error_category"] == "endpoint_blocked"
+    assert response.debug["policy_reason"] == expected_reason
+    assert expected_hint in response.message
+    assert "sk-secret-key-12345" not in response.message
+
+
+async def test_test_llm_distinguishes_dns_auth_and_missing_model(monkeypatch):
+    monkeypatch.setattr(llm_types.settings, "ALLOW_CUSTOM_MODEL_ENDPOINTS", True)
+    monkeypatch.setattr(llm_types.settings, "MODEL_ALLOWED_ENDPOINTS", "")
+
+    cases = [
+        (socket.gaierror(-2, "Name or service not known"), "dns_error"),
+        (LLMError("Unauthorized", LLMProvider.MOONSHOT, status_code=401), "auth_invalid_key"),
+        (LLMError("Model not found", LLMProvider.MOONSHOT, status_code=404), "model_not_found"),
+    ]
+    for error, expected_category in cases:
+        monkeypatch.setattr(LiteLLMAdapter, "complete", AsyncMock(side_effect=error))
+        result = await config_api.test_llm_connection(
+            config_api.LLMTestRequest(
+                provider="moonshot", apiKey="test-key", model="missing-model"
+            ),
+            _empty_db(),
+            SimpleNamespace(id="owner"),
+        )
+        assert not result.success
+        assert result.debug["error_category"] == expected_category
+
+
+def test_archive_skips_ignored_dirs_and_oversized_binaries(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.archive.settings.ZIP_MAX_FILE_BYTES", 1024)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("src/App.java", "class App {}\n")
+        zf.writestr(".git/objects/pack/pack-huge.pack", b"\x00" * 4096)
+        zf.writestr("node_modules/pkg/index.js", "module.exports = 1;\n")
+        zf.writestr("__MACOSX/._App.java", "apple-double")
+        zf.writestr("target/app-fat.jar", b"PK" + b"\x01" * 4096)
+        zf.writestr("assets/banner.png", b"\x89PNG" + b"\x02" * 4096)
+
+    buf.seek(0)
+    dest = tmp_path / "extracted"
+    with zipfile.ZipFile(buf, "r") as zf:
+        extract_zip(zf, str(dest))
+
+    assert (dest / "src/App.java").read_text() == "class App {}\n"
+    assert not (dest / ".git").exists()
+    assert not (dest / "node_modules").exists()
+    assert not (dest / "__MACOSX").exists()
+    assert not (dest / "target/app-fat.jar").exists()
+    assert not (dest / "assets/banner.png").exists()
+
+
+def test_archive_reports_exact_file_and_env_var_on_oversized_source_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.archive.settings.ZIP_MAX_FILE_BYTES", 1024)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("src/generated.sql", "SELECT 1;\n" * 300)
+
+    buf.seek(0)
+    with zipfile.ZipFile(buf, "r") as zf, pytest.raises(ArchiveError) as exc:
+        extract_zip(zf, str(tmp_path / "out"))
+
+    msg = str(exc.value)
+    assert "src/generated.sql" in msg
+    assert "ZIP_MAX_FILE_BYTES" in msg
+
+
+def test_archive_compression_ratio_avoids_small_file_false_positives_but_blocks_bombs(monkeypatch):
+    monkeypatch.setattr("app.services.archive.settings.ZIP_MAX_COMPRESSION_RATIO", 50)
+    monkeypatch.setattr("app.services.archive.settings.ZIP_MAX_FILE_BYTES", 10 * 1024 * 1024)
+
+    # Small repetitive file (< 1MB) should pass even with >50x ratio
+    small_buf = io.BytesIO()
+    with zipfile.ZipFile(small_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("config/padding.txt", "A" * (64 * 1024))
+    small_buf.seek(0)
+    with zipfile.ZipFile(small_buf, "r") as zf:
+        assert len(validate_zip(zf)) == 1
+
+    # Large bomb (> 1MB) with high compression ratio must be rejected
+    bomb_buf = io.BytesIO()
+    with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("bomb.txt", "0" * (2 * 1024 * 1024))
+    bomb_buf.seek(0)
+    with zipfile.ZipFile(bomb_buf, "r") as zf, pytest.raises(ArchiveError) as exc:
+        validate_zip(zf)
+    assert "bomb.txt" in str(exc.value)
+    assert "ZIP_MAX_COMPRESSION_RATIO" in str(exc.value)
+
+
+def test_archive_still_enforces_security_checks_inside_ignored_dirs():
+    # Path traversal inside node_modules or symlink inside .git must still be rejected
+    traversal_buf = io.BytesIO()
+    with zipfile.ZipFile(traversal_buf, "w") as zf:
+        zf.writestr("node_modules/../../escape.txt", "bad")
+    traversal_buf.seek(0)
+    with (
+        zipfile.ZipFile(traversal_buf, "r") as zf,
+        pytest.raises(ArchiveError, match="unsafe path"),
+    ):
+        validate_zip(zf)
+
+    symlink_buf = io.BytesIO()
+    with zipfile.ZipFile(symlink_buf, "w") as zf:
+        info = zipfile.ZipInfo(".git/evil-link")
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(info, "/etc/passwd")
+    symlink_buf.seek(0)
+    with zipfile.ZipFile(symlink_buf, "r") as zf, pytest.raises(ArchiveError, match="links"):
+        validate_zip(zf)

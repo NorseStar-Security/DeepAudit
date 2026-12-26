@@ -21,7 +21,9 @@
 | `LLM_PROVIDER`、`LLM_MODEL` | 选择提供商和模型 ID。模型留空时使用适配器的默认值，固定模型 ID 可重复同一路由的评测。 |
 | `LLM_API_KEY`、`OPENROUTER_API_KEY` | 通用密钥优先于平台专用密钥。使用 OpenRouter 专用密钥时清空模板中的通用示例值，并选择 `openrouter`。 |
 | `LLM_BASE_URL` | 部署者指定的模型服务完整基础地址，含所需路径。OpenRouter 默认使用 `https://openrouter.ai/api/v1`。 |
-| `MODEL_ALLOWED_ENDPOINTS` | 额外允许用户在运行时选择的完整基础 URL，以逗号分隔。匹配包含协议、主机、端口和路径，末尾斜杠会被忽略。 |
+| `OLLAMA_BASE_URL` | Ollama 服务基础地址（默认 `http://localhost:11434/v1`）。配置局域网或公网 HTTP Ollama 时优先使用此项，不会触发 `MODEL_ALLOWED_ENDPOINTS` 的严格白名单锁定。 |
+| `ALLOW_CUSTOM_MODEL_ENDPOINTS` | 默认 `true`，允许公网 HTTPS 自定义中转站（带 DNS/IP 防 SSRF 校验）。设为 `false` 后仅允许内置地址与显式白名单地址。 |
+| `MODEL_ALLOWED_ENDPOINTS` | 额外允许用户在运行时选择的完整基础 URL，以逗号分隔（含路径，忽略末尾斜杠）。填写非空列表会进入严格白名单模式；设为 `*` 还允许任意公网 HTTP 地址（仍拦截内网/本地 IP）。 |
 | `LLM_MAX_TOKENS` | 单次请求的配置输出长度，后端默认值为 4096。未显式指定本次请求的长度时，适配器还会按推理模式和提供商设置下限。 |
 | `LLM_REASONING_EFFORT` | 支持该参数的模型可使用推理强度，例如 `high`。OpenRouter 的适配器将其写入原生 `reasoning.effort`。 |
 | `LLM_TIMEOUT` | 环境变量以秒计，默认 150。该值作用于模型请求，任务总时限单独配置。 |
@@ -40,6 +42,16 @@ LLM_MAX_TOKENS=4096
 ```
 
 预构建生产清单直接传入 `LLM_PROVIDER`、`LLM_MODEL`、`LLM_API_KEY` 和 `LLM_BASE_URL`。其他后端参数如 `LLM_REASONING_EFFORT` 需在实际部署清单的 `backend.environment` 中显式传递。前端的 `VITE_API_BASE_URL` 默认指向 `/api/v1`，模型密钥存放在后端。
+
+## ZIP 解压配额与扫描文件大小
+
+| 配置 | 默认值 | 作用 |
+| :--- | :--- | :--- |
+| `MAX_FILE_SIZE_BYTES` | `204800`（200 KB） | **仅作用于传统逐文件扫描模式**的单源码文件跳过阈值，不限制 ZIP 解压体积，也不限制 Agent 深度审计（Agent 索引单文件上限为 1 MB）。 |
+| `ZIP_MAX_FILE_BYTES` | `104857600`（100 MB） | ZIP 解压时单个可审计文件的体积上限。解压会自动跳过 `.git/`、`node_modules/`、`__MACOSX/`、`__pycache__/`、`.venv/` 以及超限的二进制/编译产物（如 `.jar`、`.war`、`.pack`、图片视频等）。 |
+| `ZIP_MAX_EXTRACTED_BYTES` | `2147483648`（2 GB） | ZIP 解压后的总提取体积上限（防 ZIP 炸弹）。 |
+| `ZIP_MAX_ENTRIES` | `50000` | ZIP 可解压条目数上限。 |
+| `ZIP_MAX_COMPRESSION_RATIO` | `200` | 单文件大于 1 MB 时的最大压缩比上限（防 ZIP 炸弹）。 |
 
 ## 每个 Agent 任务的参数
 

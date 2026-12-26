@@ -84,5 +84,8 @@ export default {
   "updating": "Updating…",
   "useAtLeast6Characters": "Use at least 6 characters",
   "verifying": "Verifying…",
-  "yourName": "Your name"
+  "yourName": "Your name",
+  "backendStatusOffline": "AUTH: OFFLINE",
+  "backendUnavailableTitle": "Backend service unavailable",
+  "backendUnavailableDescription": "Cannot reach the backend API (often caused by missing SECRET_KEY or BOOTSTRAP_ADMIN_* on first start). Run docker compose logs --tail=50 backend to inspect startup errors, then retry."
 };

@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/shared/context/AuthContext";
 import { api } from "@/shared/api/database";
 import { generateSSHKey, getSSHKey, deleteSSHKey, testSSHKey, clearKnownHosts } from "@/shared/api/sshKeys";
+import { extractApiErrorMessage } from "@/shared/utils/apiError";
 
 import { fallbackProviders } from "./providerCatalog";
 import type { LLMSettings, OtherSettings, UserConfigResponse } from "@/shared/api/llmConfig";
@@ -251,14 +252,20 @@ export function SystemConfig() {
     }
     setSaving(true);
     try {
+      const normalizedLlm = {
+        ...llm,
+        llmBaseUrl: llm.llmBaseUrl.trim(),
+        ollamaBaseUrl: llm.ollamaBaseUrl.trim(),
+        llmTopP: editedTopP,
+      };
       const data = await api.updateUserConfig({
-        ...(dirtyLlm && { llmConfig: { ...llm, llmTopP: editedTopP } }),
+        ...(dirtyLlm && { llmConfig: normalizedLlm }),
         ...(dirtyOther && { otherConfig: other }),
       });
       displayConfig(data);
       toast.success(translate("system:settingsSaved"));
     } catch (error) {
-      toast.error(translate("system:saveFailed", { value1: error instanceof Error ? error.message : translate("common:unknownError") }));
+      toast.error(translate("system:saveFailed", { value1: extractApiErrorMessage(error, translate("common:unknownError")) }));
     } finally {
       setSaving(false);
     }
@@ -273,7 +280,7 @@ export function SystemConfig() {
       drafts.current.clear();
       if (await loadConfig()) toast.success(translate("system:defaultSettingsRestored"));
     } catch (error) {
-      toast.error(translate("system:resetFailed", { value1: error instanceof Error ? error.message : translate("common:unknownError") }));
+      toast.error(translate("system:resetFailed", { value1: extractApiErrorMessage(error, translate("common:unknownError")) }));
     } finally {
       setSaving(false);
     }
@@ -303,7 +310,7 @@ export function SystemConfig() {
         provider: config.llmProvider,
         apiKey: config.llmApiKey,
         model: config.llmModel,
-        baseUrl,
+        baseUrl: baseUrl.trim(),
         ...(editedTopP !== undefined && { topP: editedTopP }),
         reasoningEffort: config.llmReasoningEffort,
         customHeaders: config.llmCustomHeaders,
@@ -312,7 +319,7 @@ export function SystemConfig() {
       if (result.success) toast.success(translate("system:connectedToModel", { model: result.model }));
       else toast.error(translate("system:connectionFailed", { message: result.message }));
     } catch (error) {
-      const msg = error instanceof Error ? error.message : translate("common:unknownError");
+      const msg = extractApiErrorMessage(error, translate("common:unknownError"));
       setLlmTestResult({ success: false, message: msg });
       toast.error(translate("system:connectionTestFailed", { msg }));
     } finally {
@@ -597,7 +604,14 @@ export function SystemConfig() {
                       )}
 
                       {llmTestResult.debug.error_category && (
-                        <div className="mt-2">{translate("system:errorCategory")} <span className="text-rose-700 dark:text-rose-400">{String(llmTestResult.debug.error_category)}</span></div>
+                        <div className="mt-2">
+                          {translate("system:errorCategory")}{" "}
+                          <span className="text-rose-700 dark:text-rose-400">
+                            {translate(`system:errorCategory_${String(llmTestResult.debug.error_category)}`, {
+                              defaultValue: String(llmTestResult.debug.error_category),
+                            })}
+                          </span>
+                        </div>
                       )}
                       {llmTestResult.debug.error_type && (
                         <div>{translate("system:exceptionType")} <span className="text-rose-700 dark:text-rose-400">{String(llmTestResult.debug.error_type)}</span></div>

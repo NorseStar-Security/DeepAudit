@@ -9,6 +9,20 @@ OptionalTopP = Annotated[
     BeforeValidator(lambda value: None if value == "" else value),
 ]
 
+OptionalEmail = Annotated[
+    EmailStr | None,
+    BeforeValidator(
+        lambda value: None
+        if isinstance(value, str) and not value.strip()
+        else (value.strip() if isinstance(value, str) else value)
+    ),
+]
+
+OptionalSecret = Annotated[
+    SecretStr | None,
+    BeforeValidator(lambda value: None if isinstance(value, str) and not value.strip() else value),
+]
+
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "DeepAudit"
@@ -23,8 +37,8 @@ class Settings(BaseSettings):
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=300, gt=0)
 
     PUBLIC_REGISTRATION_ENABLED: bool = True
-    BOOTSTRAP_ADMIN_EMAIL: EmailStr | None = None
-    BOOTSTRAP_ADMIN_PASSWORD: SecretStr | None = None
+    BOOTSTRAP_ADMIN_EMAIL: OptionalEmail = None
+    BOOTSTRAP_ADMIN_PASSWORD: OptionalSecret = None
 
     @field_validator("SECRET_KEY")
     @classmethod
@@ -129,7 +143,7 @@ class Settings(BaseSettings):
 
     # ZIP文件存储配置
     ZIP_MAX_EXTRACTED_BYTES: int = Field(default=2 * 1024 * 1024 * 1024, gt=0)
-    ZIP_MAX_FILE_BYTES: int = Field(default=50 * 1024 * 1024, gt=0)
+    ZIP_MAX_FILE_BYTES: int = Field(default=100 * 1024 * 1024, gt=0)
     ZIP_MAX_ENTRIES: int = Field(default=50000, gt=0)
     ZIP_MAX_COMPRESSION_RATIO: int = Field(default=200, gt=0)
     ZIP_STORAGE_PATH: str = "./uploads/zip_files"  # ZIP文件存储目录

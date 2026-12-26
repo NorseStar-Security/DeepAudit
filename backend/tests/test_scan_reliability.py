@@ -38,8 +38,11 @@ async def test_public_registration_disabled_before_database_lookup(monkeypatch):
     db.execute.assert_not_called()
 
 
-def test_approved_model_endpoints_apply_to_new_and_saved_configs(monkeypatch):
+async def test_approved_model_endpoints_apply_to_new_and_saved_configs(monkeypatch):
+    from unittest.mock import MagicMock
+
     from app.services.llm import types
+    from app.services.llm.factory import LLMFactory
 
     allowed = "http://models.internal:8001/v1"
     other = "https://other.example/v1"
@@ -47,13 +50,29 @@ def test_approved_model_endpoints_apply_to_new_and_saved_configs(monkeypatch):
     assert trusted_model_endpoint(allowed + "/") == allowed
     assert config.LLMConfigSchema(llmBaseUrl=allowed).llmBaseUrl == allowed
     for constructor in (
-        lambda: config.LLMTestRequest(provider="openai", apiKey="", baseUrl=other),
         lambda: config.LLMConfigSchema(llmBaseUrl=other),
         lambda: LLMConfig(LLMProvider.OPENAI, "", "example", base_url=other),
         lambda: trusted_model_endpoint(allowed + "/extra"),
     ):
         with pytest.raises(ValueError, match="未获部署者授权"):
             constructor()
+
+    db = AsyncMock()
+    db.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+    instantiate = MagicMock(
+        side_effect=AssertionError("blocked endpoint must not instantiate adapter")
+    )
+    monkeypatch.setattr(LLMFactory, "_instantiate_adapter", instantiate)
+    result = await config.test_llm_connection(
+        config.LLMTestRequest(provider="openai", apiKey="", baseUrl=other),
+        db,
+        SimpleNamespace(id="owner"),
+    )
+    assert not result.success
+    assert "未获部署者授权" in result.message
+    assert result.debug["error_category"] == "endpoint_blocked"
+    assert result.debug["policy_reason"] == "allowlist_restricted"
+    instantiate.assert_not_called()
 
 
 async def test_gitlab_pagination_accepts_small_provider_pages(monkeypatch):

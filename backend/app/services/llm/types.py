@@ -335,6 +335,15 @@ def validate_model_name(model: str) -> str:
 
 
 _ENDPOINT_ERROR = "模型服务地址未获部署者授权，请检查地址或联系管理员"
+_PRIVATE_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
+
+
+class EndpointPolicyError(ValueError):
+    """Structured policy error raised when a model endpoint is blocked or invalid."""
+
+    def __init__(self, message: str, *, reason: str = "endpoint_blocked"):
+        super().__init__(message)
+        self.reason = reason
 
 
 def explicit_endpoints() -> set[str]:
@@ -361,11 +370,43 @@ def is_allowlisted_endpoint(value: str) -> bool:
     return value.rstrip("/") in operator_endpoints() | {url.rstrip("/") for url in urls if url}
 
 
+def _official_defaults_for_host(host: str) -> list[str]:
+    return sorted(
+        {
+            base.rstrip("/")
+            for base in DEFAULT_BASE_URLS.values()
+            if base and (urlsplit(base).hostname or "").lower().rstrip(".") == host
+        }
+    )
+
+
+def _is_private_or_local_host(host: str) -> bool:
+    if host == "localhost" or host.endswith(_PRIVATE_HOST_SUFFIXES):
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host
+    try:
+        public_ip(host, _ENDPOINT_ERROR)
+    except ValueError:
+        return True
+    return False
+
+
 def trusted_model_endpoint(value: str | None) -> str | None:
     if not value:
         return value
-    if any(ord(c) <= 32 or ord(c) == 127 for c in value) or any(c in value for c in "\\?#"):
-        raise ValueError(_ENDPOINT_ERROR)
+    if any(ord(c) <= 32 or ord(c) == 127 for c in value):
+        raise EndpointPolicyError(
+            "模型服务地址包含多余空格或控制字符，请去除首尾及中间空白字符后重试",
+            reason="invalid_format",
+        )
+    if any(c in value for c in "\\?#"):
+        raise EndpointPolicyError(
+            "模型服务地址格式无效，请填写纯净的基础 URL（不含查询参数 ?、片段 # 或反斜杠）",
+            reason="invalid_format",
+        )
     url = urlsplit(value)
     if (
         url.scheme not in {"http", "https"}
@@ -374,37 +415,88 @@ def trusted_model_endpoint(value: str | None) -> str | None:
         or url.password is not None
         or url.port == 0
     ):
-        raise ValueError(_ENDPOINT_ERROR)
+        raise EndpointPolicyError(
+            "模型服务地址格式无效，请使用完整的 http:// 或 https:// 地址（不能包含用户名、密码或非法端口）",
+            reason="invalid_format",
+        )
     candidate = value.rstrip("/")
     if is_allowlisted_endpoint(candidate):
         return candidate
-    if not custom_endpoints_enabled() or (
-        url.scheme != "https" and "*" not in explicit_endpoints()
-    ):
-        raise ValueError(_ENDPOINT_ERROR)
 
     host = url.hostname.lower().rstrip(".")
-    official_hosts = {urlsplit(base).hostname for base in DEFAULT_BASE_URLS.values() if base}
-    if host in official_hosts or host.endswith(
-        (".localhost", ".local", ".internal", ".lan", ".home.arpa")
-    ):
-        raise ValueError(_ENDPOINT_ERROR)
+
+    # Validate host syntax before policy checks so malformed domains get format errors.
     try:
         ipaddress.ip_address(host)
+        is_ip = True
     except ValueError:
-        if "." not in host or not all(
+        is_ip = False
+        if not all(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
             for label in host.split(".")
         ):
-            raise ValueError(_ENDPOINT_ERROR) from None
-    else:
+            raise EndpointPolicyError(
+                f"模型服务地址主机名无效：{host}",
+                reason="invalid_format",
+            ) from None
+
+    official_defaults = _official_defaults_for_host(host)
+    if official_defaults:
+        expected = " 或 ".join(official_defaults)
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：官方服务地址 {candidate} 路径与内置默认值不一致，请填写 {expected} 或留空以使用默认地址",
+            reason="official_host_path_mismatch",
+        )
+
+    if _is_private_or_local_host(host):
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：{candidate} 属于内网或本地地址，受 SSRF 防护拦截。"
+            f"如为 Ollama 请在 backend/.env 设置 OLLAMA_BASE_URL={candidate}；"
+            "其他内网模型服务请加入 MODEL_ALLOWED_ENDPOINTS 并重启后端",
+            reason="private_endpoint",
+        )
+
+    if not settings.ALLOW_CUSTOM_MODEL_ENDPOINTS:
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：管理员已关闭自定义端点（ALLOW_CUSTOM_MODEL_ENDPOINTS=false），已拦截 {candidate}。"
+            "仅允许内置地址或 backend/.env 中 MODEL_ALLOWED_ENDPOINTS 批准的地址",
+            reason="custom_endpoints_disabled",
+        )
+
+    entries = explicit_endpoints()
+    if entries and "*" not in entries:
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：当前 backend/.env 已配置非空的 MODEL_ALLOWED_ENDPOINTS 白名单，已拦截未列出的地址 {candidate}。"
+            "请将该地址追加到 MODEL_ALLOWED_ENDPOINTS；若仅需配置 Ollama 而不限制其他公网 HTTPS 端点，"
+            "请改用 OLLAMA_BASE_URL 并留空 MODEL_ALLOWED_ENDPOINTS",
+            reason="allowlist_restricted",
+        )
+
+    if url.scheme != "https" and "*" not in entries:
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：默认仅允许 HTTPS 协议的自定义地址，已拦截 HTTP 地址 {candidate}。"
+            f"如为公网 Ollama 请在 backend/.env 设置 OLLAMA_BASE_URL={candidate}；"
+            "或将其加入 MODEL_ALLOWED_ENDPOINTS（设为 * 可允许任意公网 HTTP）并重启后端",
+            reason="http_not_allowed",
+        )
+
+    if is_ip:
         public_ip(host, _ENDPOINT_ERROR)
     return candidate
 
 
 def resolve_public_endpoint(host: str, port: int) -> list[str]:
     records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    addresses = [public_ip(record[4][0], _ENDPOINT_ERROR) for record in records]
+    addresses = []
+    for record in records:
+        try:
+            addresses.append(public_ip(record[4][0], _ENDPOINT_ERROR))
+        except ValueError:
+            raise EndpointPolicyError(
+                f"模型服务地址未获部署者授权：{host} 解析到内网或保留 IP，受 SSRF 防护拦截。"
+                "如需访问内网模型服务，请在 backend/.env 中通过 OLLAMA_BASE_URL 或 MODEL_ALLOWED_ENDPOINTS 显式放行",
+                reason="private_ip_resolved",
+            ) from None
     if not addresses:
         raise socket.gaierror("No addresses returned for model endpoint")
     return addresses

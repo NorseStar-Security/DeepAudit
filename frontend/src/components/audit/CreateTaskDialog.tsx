@@ -7,6 +7,7 @@ import { uiLocale } from "@/i18n";
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { extractApiErrorMessage } from "@/shared/utils/apiError";
 import {
   Dialog,
   DialogContent,
@@ -151,7 +152,7 @@ export default function CreateTaskDialog({
         setBranch(result.default_branch || result.branches[0] || defaultBranch);
       } catch (error) {
         if (request !== branchRequest.current) return;
-        const msg = error instanceof Error ? error.message : translate("common:unknownError");
+        const msg = extractApiErrorMessage(error, translate("common:unknownError"));
         toast.error(translate("audit:branchLoadError", { msg }));
         setBranches([defaultBranch]);
       } finally {
@@ -327,7 +328,7 @@ export default function CreateTaskDialog({
       setSelectedFiles(undefined);
       setExcludePatterns(DEFAULT_EXCLUDES);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : translate("common:unknownError");
+      const msg = extractApiErrorMessage(error, translate("common:unknownError"));
       toast.error(translate("audit:couldNotStart", { msg }));
     } finally {
       setCreating(false);
@@ -464,7 +465,7 @@ export default function CreateTaskDialog({
                         await zipState.uploadSelectedFile();
                         toast.success(translate("audit:fileUploaded"));
                       } catch (error) {
-                        const msg = error instanceof Error ? error.message : translate("common:uploadFailed");
+                        const msg = extractApiErrorMessage(error, translate("common:uploadFailed"));
                         toast.error(msg);
                       } finally {
                         setUploading(false);

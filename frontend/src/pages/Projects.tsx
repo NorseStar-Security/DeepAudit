@@ -6,6 +6,7 @@
 import { uiLocale } from "@/i18n";
 import { useTranslation } from "react-i18next";
 import { sanitizeLogData } from "@/shared/utils/logRedaction";
+import { extractApiErrorMessage } from "@/shared/utils/apiError";
 import { useDebounce } from "@/shared/hooks/useDebounce";
 import { useState, useEffect, useRef } from "react";
 
@@ -211,7 +212,7 @@ export default function Projects() {
       import('@/shared/utils/errorHandler').then(({ handleError }) => {
         handleError(error, translate("projects:couldNotCreateProject"));
       });
-      const errorMessage = error instanceof Error ? error.message : translate("common:unknownError");
+      const errorMessage = extractApiErrorMessage(error, translate("common:unknownError"));
       toast.error(translate("projects:projectCreationError", { errorMessage }));
     }
   };
@@ -435,7 +436,7 @@ export default function Projects() {
       import('@/shared/utils/errorHandler').then(({ handleError }) => {
         handleError(error, translate("projects:couldNotDeleteProject"));
       });
-      const errorMessage = error instanceof Error ? error.message : translate("common:unknownError");
+      const errorMessage = extractApiErrorMessage(error, translate("common:unknownError"));
       toast.error(translate("projects:projectDeletionError", { errorMessage }));
     }
   };

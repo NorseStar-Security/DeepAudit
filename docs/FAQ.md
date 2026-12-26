@@ -34,6 +34,14 @@ Standard 提供 Tree-sitter 索引、调用图、LSP 和离线 SAST。需要更�
 
 v3 保存的 v1 引擎任务保留为只读历史。需要按新架构重新分析时，为原项目新建 v2 任务。新工作台可下载 Markdown、JSON 和 HTML。PDF 由带登录凭据的 `GET /api/v1/agent-tasks/{id}/report?format=pdf` 生成。[报告导出](AGENT_AUDIT.md#导出报告)
 
+## 如何配置公网 / 局域网 Ollama 或自定义中转站？
+
+默认策略直接放行公网 HTTPS 中转站（执行 DNS/IP 防 SSRF 校验）。对于局域网地址或公网 HTTP 的 Ollama 服务（例如 `http://host.docker.internal:11434/v1` 或 `http://<ip>:11434/v1`），推荐在 `backend/.env` 中设置 `OLLAMA_BASE_URL`，重启后端即可生效，且不会限制其他公网 HTTPS 端点。如需放行多个内网或 HTTP 中转地址，可在 `MODEL_ALLOWED_ENDPOINTS` 中以逗号列出（注意非空列表会进入严格白名单模式；设为 `*` 允许任意公网 HTTP 但仍拦截内网 IP）。[模型与端点配置](CONFIGURATION.md#模型与端点)
+
+## 为什么 ZIP 解压报配额超限？`MAX_FILE_SIZE_BYTES` 起什么作用？
+
+`MAX_FILE_SIZE_BYTES`（默认 200 KB）仅用于传统逐文件扫描模式跳过超大源码文件，不限制 ZIP 解压，也不限制 Agent 深度审计。ZIP 解压防炸弹配额由 `ZIP_MAX_FILE_BYTES`（默认 100 MB）、`ZIP_MAX_EXTRACTED_BYTES`（默认 2 GB）、`ZIP_MAX_ENTRIES`（默认 50000）和 `ZIP_MAX_COMPRESSION_RATIO`（默认 200）控制；解压过程会自动跳过 `.git/`、`node_modules/`、`__MACOSX/` 及超大二进制/编译产物（如 `.jar`、`.pack`、媒体文件等）。若仍触发超限，报错会指明具体文件名和对应配置项，按需排除文件或调大 `ZIP_MAX_*` 即可。[ZIP 解压配额](CONFIGURATION.md#zip-解压配额与扫描文件大小)
+
 ## 还有问题？
 
 如需报告使用问题，请附操作系统版本、部署方式、所选引擎、任务状态、脱敏日志与复现步骤。欢迎提交 Issue 或发送邮件至 lintsinghua@qq.com，也可参阅项目的贡献指南。[项目 Issues](https://github.com/lintsinghua/DeepAudit/issues)、[贡献指南](../CONTRIBUTING.md)

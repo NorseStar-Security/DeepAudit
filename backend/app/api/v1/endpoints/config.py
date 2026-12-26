@@ -3,6 +3,7 @@
 """
 
 import json
+import socket
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
@@ -26,6 +27,7 @@ from app.services.llm.factory import NATIVE_ONLY_PROVIDERS, LLMFactory
 from app.services.llm.service import LLMService, _clean_api_key
 from app.services.llm.types import (
     DEFAULT_BASE_URLS,
+    EndpointPolicyError,
     LLMMessage,
     LLMProvider,
     LLMRequest,
@@ -35,6 +37,7 @@ from app.services.llm.types import (
     sanitized_llm_detail,
     trusted_model_endpoint,
 )
+from app.utils.redaction import redact_secrets
 
 router = APIRouter()
 
@@ -353,6 +356,19 @@ async def delete_my_config(
     return {"message": "配置已删除"}
 
 
+def _unwrap_policy_error(exc: BaseException) -> EndpointPolicyError | None:
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, EndpointPolicyError):
+            return current
+        current = (
+            getattr(current, "original_error", None) or current.__cause__ or current.__context__
+        )
+    return None
+
+
 class LLMTestRequest(BaseModel):
     """LLM测试请求"""
 
@@ -365,8 +381,6 @@ class LLMTestRequest(BaseModel):
     customHeaders: str | None = None
 
     _check_headers = field_validator("customHeaders", mode="before")(_header_string)
-
-    _check_endpoint = field_validator("baseUrl")(trusted_model_endpoint)
 
 
 class LLMTestResponse(BaseModel):
@@ -440,9 +454,12 @@ async def test_llm_connection(
             provider = LLMService._parse_provider(request.provider)
         except ValueError:
             debug_info["error_type"] = "unsupported_provider"
+            debug_info["error_category"] = "invalid_config"
             return LLMTestResponse(
                 success=False, message=f"不支持的LLM提供商: {request.provider}", debug=debug_info
             )
+
+        validated_base_url = trusted_model_endpoint(request.baseUrl)
 
         effective = saved_llm_config.copy()
         saved_provider = effective.get("llmProvider") or settings.LLM_PROVIDER
@@ -460,7 +477,7 @@ async def test_llm_connection(
             effective["llmTopP"] = request.topP
         for field, value in (
             ("llmModel", request.model),
-            ("llmBaseUrl", request.baseUrl),
+            ("llmBaseUrl", validated_base_url),
             ("llmReasoningEffort", request.reasoningEffort),
             ("llmCustomHeaders", request.customHeaders),
         ):
@@ -538,10 +555,22 @@ async def test_llm_connection(
 
     except Exception as e:
         elapsed_time = time.time() - start_time
+        policy_error = _unwrap_policy_error(e)
+        if policy_error is not None:
+            policy_msg = redact_secrets(str(policy_error), *secrets)
+            debug_info["elapsed_time_ms"] = round(elapsed_time * 1000, 2)
+            debug_info["error_type"] = type(policy_error).__name__
+            debug_info["error_category"] = "endpoint_blocked"
+            debug_info["policy_reason"] = policy_error.reason
+            debug_info["error_message"] = policy_msg
+            print(f"[LLM Test] 端点策略拦截 ({policy_error.reason}): {policy_msg}")
+            return LLMTestResponse(success=False, message=policy_msg, debug=debug_info)
+
         error_msg = sanitized_llm_detail(str(e), *secrets)
         error_type = type(e).__name__
         detail = sanitized_llm_detail(getattr(e, "api_response", None), *secrets)
         status = llm_error_status(e)
+        lower_msg = f"{error_msg} {detail}".lower()
 
         debug_info["elapsed_time_ms"] = round(elapsed_time * 1000, 2)
         debug_info["error_type"] = error_type
@@ -571,23 +600,40 @@ async def test_llm_connection(
         elif status == 429 or (status is None and "429" in error_msg):
             friendly_message = "API 请求频率超限，请稍后重试"
             debug_info["error_category"] = "rate_limit"
-        elif "authentication" in error_msg.lower():
-            friendly_message = "认证失败，请检查 API Key 是否正确"
-            debug_info["error_category"] = "auth_failed"
-        elif "timeout" in error_msg.lower():
-            friendly_message = "连接超时，请检查网络或 API 地址是否正确"
-            debug_info["error_category"] = "timeout"
-        elif "connection" in error_msg.lower() or "connect" in error_msg.lower():
-            friendly_message = "无法连接到 API 服务，请检查网络或 API 地址"
-            debug_info["error_category"] = "connection"
-        elif "rate" in error_msg.lower() and "limit" in error_msg.lower():
-            friendly_message = "API 请求频率超限，请稍后重试"
-            debug_info["error_category"] = "rate_limit"
-        elif "model" in error_msg.lower() and (
-            "not found" in error_msg.lower() or "does not exist" in error_msg.lower()
+        elif status == 404 or (
+            "model" in lower_msg
+            and any(
+                token in lower_msg
+                for token in ("not found", "does not exist", "not_found", "unknown model")
+            )
         ):
             friendly_message = f"模型 '{debug_info.get('model_used', 'unknown')}' 不存在或无权访问"
             debug_info["error_category"] = "model_not_found"
+        elif "authentication" in lower_msg:
+            friendly_message = "认证失败，请检查 API Key 是否正确"
+            debug_info["error_category"] = "auth_failed"
+        elif isinstance(e, socket.gaierror) or any(
+            token in lower_msg
+            for token in (
+                "name or service not known",
+                "nodename nor servname",
+                "getaddrinfo failed",
+                "temporary failure in name resolution",
+            )
+        ):
+            friendly_message = "无法解析 API 服务域名，请检查 API Base URL 拼写或网络 DNS 配置"
+            debug_info["error_category"] = "dns_error"
+        elif "timeout" in lower_msg:
+            friendly_message = "连接超时，请检查网络或 API 地址是否正确"
+            debug_info["error_category"] = "timeout"
+        elif "connection" in lower_msg or "connect" in lower_msg:
+            friendly_message = "无法连接到 API 服务，请检查网络连通性或 API 地址"
+            debug_info["error_category"] = "connection"
+        elif "rate" in lower_msg and "limit" in lower_msg:
+            friendly_message = "API 请求频率超限，请稍后重试"
+            debug_info["error_category"] = "rate_limit"
+        elif isinstance(e, ValueError):
+            debug_info["error_category"] = "invalid_config"
         else:
             debug_info["error_category"] = "unknown"
 

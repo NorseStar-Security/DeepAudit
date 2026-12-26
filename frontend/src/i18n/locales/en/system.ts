@@ -149,7 +149,7 @@ export default {
   "outputLanguageLabel": "Output language",
   "passedMs": "Passed ({{duration}}ms){{value2}}",
   "permanentlyDeleteAllData": "Permanently delete all data",
-  "privateRelayHelp": "For private LAN or HTTP endpoints such as http://192.168.x.x:3000/v1 or http://host.docker.internal:11434/v1, add the endpoint to MODEL_ALLOWED_ENDPOINTS in .env or configure it as LLM_BASE_URL or OLLAMA_BASE_URL.",
+  "privateRelayHelp": "For LAN or plain HTTP Ollama endpoints (such as http://host.docker.internal:11434/v1 or a public HTTP Ollama host), set OLLAMA_BASE_URL in backend/.env so other public HTTPS relays stay enabled. For other private/HTTP relays, add them to MODEL_ALLOWED_ENDPOINTS or LLM_BASE_URL.",
   "privateRepositoriesRequireATokenForTheirHostingPlatform": "• Private repositories require a token for their hosting platform",
   "projectQuery": "Project query",
   "projects": "{{projects}} projects",
@@ -228,5 +228,17 @@ export default {
   "userSettings": "User settings",
   "userSettingsQuery": "User settings query",
   "verifyYourConfiguration": "Verify your configuration",
-  "warnings": "Warnings"
+  "warnings": "Warnings",
+  "errorCategory_endpoint_blocked": "Blocked by endpoint allowlist / SSRF policy",
+  "errorCategory_dns_error": "DNS resolution failed",
+  "errorCategory_connection": "Network connection failed",
+  "errorCategory_timeout": "Request timed out",
+  "errorCategory_auth_invalid_key": "Invalid or expired API key",
+  "errorCategory_auth_failed": "Authentication failed",
+  "errorCategory_permission_denied": "Permission denied for model",
+  "errorCategory_insufficient_balance": "Insufficient balance or quota",
+  "errorCategory_rate_limit": "Rate limit exceeded",
+  "errorCategory_model_not_found": "Model not found",
+  "errorCategory_invalid_config": "Invalid configuration",
+  "errorCategory_unknown": "Unknown error"
 };
