@@ -241,5 +241,7 @@ export default {
   "warning": "警告",
   "youDoNotHavePermissionToPerformThisAction": "没有权限执行此操作",
   "yourSessionIsMissingOrHasExpiredSignIn": "未登录或登录已过期，请重新登录",
-  "zipUpload": "ZIP上传"
+  "zipUpload": "ZIP上传",
+  "backendUnavailable": "无法连接到后端服务，请确认后端容器已正常启动（可执行 docker compose logs --tail=50 backend 排查配置或启动错误）",
+  "backendUnavailableWithStatus": "后端服务不可用 (HTTP {{status}})，请检查后端容器是否已正常启动（可执行 docker compose logs --tail=50 backend 查看原因）"
 };

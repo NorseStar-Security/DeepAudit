@@ -387,12 +387,18 @@ Docker レジストリミラーを設定する場合（Linux/macOS は `/etc/doc
 # 1. リポジトリをクローン
 git clone --branch master https://github.com/lintsinghua/DeepAudit.git && cd DeepAudit
 
-# 2. 環境変数を設定
+# 2. backend/.env を初期化（初回起動時は SECRET_KEY、BOOTSTRAP_ADMIN_EMAIL、BOOTSTRAP_ADMIN_PASSWORD が必須）
 cp backend/env.example backend/.env
-# backend/.env に SECRET_KEY、BOOTSTRAP_ADMIN_*、LLM API キーを設定
+# 32 バイトのランダム SECRET_KEY を生成して書き込み（openssl rand -hex 32 の出力を手動設定しても可）
+sed -i.bak "s|^SECRET_KEY=$|SECRET_KEY=$(openssl rand -hex 32)|" backend/.env && rm -f backend/.env.bak
+# backend/.env を編集し、BOOTSTRAP_ADMIN_EMAIL、BOOTSTRAP_ADMIN_PASSWORD（12〜72 バイト）と任意の LLM API キーを設定
 
-# 3. 起動（初回起動時はサンドボックスイメージのビルドに数分かかります）
+# 3. 起動（初回起動時はサンドボックスイメージを構築し、フロントエンドはバックエンドのヘルスチェック通過後に起動します）
 docker compose up -d
+
+# 4. 起動確認（起動に失敗した場合はログで未設定項目やエラー内容を確認）
+docker compose ps
+docker compose logs --tail=50 backend
 ```
 
 ### 方法三：ローカルソース開発

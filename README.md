@@ -387,12 +387,18 @@ Best for custom configuration or modifying the stack:
 # 1. Clone the repository
 git clone --branch master https://github.com/lintsinghua/DeepAudit.git && cd DeepAudit
 
-# 2. Configure environment variables
+# 2. Initialize backend/.env (SECRET_KEY, BOOTSTRAP_ADMIN_EMAIL, BOOTSTRAP_ADMIN_PASSWORD are required on first start)
 cp backend/env.example backend/.env
-# Fill in SECRET_KEY, BOOTSTRAP_ADMIN_*, and your LLM API key in backend/.env
+# Generate and write a random 32-byte SECRET_KEY (or run `openssl rand -hex 32` manually)
+sed -i.bak "s|^SECRET_KEY=$|SECRET_KEY=$(openssl rand -hex 32)|" backend/.env && rm -f backend/.env.bak
+# Edit backend/.env to set BOOTSTRAP_ADMIN_EMAIL, BOOTSTRAP_ADMIN_PASSWORD (12-72 bytes), and optional LLM API keys
 
-# 3. Start all services (first start builds the sandbox image and may take a few minutes)
+# 3. Start all services (first start builds the sandbox image; frontend waits for backend healthcheck)
 docker compose up -d
+
+# 4. Verify backend health (if startup fails, inspect missing config or error details)
+docker compose ps
+docker compose logs --tail=50 backend
 ```
 
 ### Option 3: Local Source Development

@@ -208,3 +208,55 @@ it("uses the Ollama URL for testing and persists it alongside other edits", asyn
     otherConfig: expect.objectContaining({ maxAnalyzeFiles: 12 }),
   });
 });
+
+it("displays localized endpoint_blocked category, trims baseUrl whitespace, and extracts 422 details on save", async () => {
+  const { toast } = await import("sonner");
+  const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+  vi.mocked(api.testLLMConnection).mockResolvedValue({
+    success: false,
+    message: "Blocked HTTP Ollama URL: set OLLAMA_BASE_URL in backend/.env",
+    debug: {
+      provider: "ollama",
+      error_category: "endpoint_blocked",
+      error_type: "EndpointPolicyError",
+      error_message: "Blocked HTTP Ollama URL: set OLLAMA_BASE_URL in backend/.env",
+    },
+  });
+  vi.mocked(api.updateUserConfig).mockRejectedValue(
+    Object.assign(new Error("Request failed with status code 422"), {
+      isAxiosError: true,
+      response: {
+        status: 422,
+        data: {
+          detail: [
+            {
+              type: "value_error",
+              loc: ["body", "llmConfig", "ollamaBaseUrl"],
+              msg: "Value error, Set OLLAMA_BASE_URL in backend/.env",
+            },
+          ],
+        },
+      },
+    })
+  );
+
+  const user = await openSettings();
+  await choose("Select LLM provider", /Ollama/);
+  fireEvent.change(screen.getByLabelText("Ollama Base URL"), {
+    target: { value: "  http://93.184.216.34:11434/v1  " },
+  });
+
+  await user.click(screen.getByRole("button", { name: "Test Connection" }));
+  expect(api.testLLMConnection).toHaveBeenCalledWith(
+    expect.objectContaining({ provider: "ollama", baseUrl: "http://93.184.216.34:11434/v1" })
+  );
+  expect(await screen.findByText("Blocked by endpoint allowlist / SSRF policy")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(toastError).toHaveBeenCalledWith(
+      expect.stringContaining("Set OLLAMA_BASE_URL in backend/.env")
+    )
+  );
+  expect(toastError).not.toHaveBeenCalledWith(expect.stringContaining("status code 422"));
+});

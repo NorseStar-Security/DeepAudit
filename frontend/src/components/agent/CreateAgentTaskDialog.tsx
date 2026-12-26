@@ -20,6 +20,7 @@ import { createAgentTask, type CreateAgentTaskRequest, type EngineMode } from "@
 import { isRepositoryProject } from "@/shared/utils/projectUtils";
 import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
+import { extractApiErrorMessage } from "@/shared/utils/apiError";
 import type { Project } from "@/shared/types";
 
 const excludes = ["node_modules/**", ".git/**", "dist/**", "build/**", "*.log"];
@@ -113,7 +114,7 @@ function Configuration({ projects: available, loading, close, createStaticTask }
       close();
       navigate(`/agent-audit/${task.id}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : translate("agent:couldNotCreateTask"));
+      toast.error(extractApiErrorMessage(error, translate("agent:couldNotCreateTask")));
     } finally {
       setSaving(false);
     }

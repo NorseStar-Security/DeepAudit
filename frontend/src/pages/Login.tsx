@@ -5,16 +5,17 @@
 
 import { LanguageToggle } from "@/components/ui/language-toggle";
 import { useTranslation } from "react-i18next";
-import { useState, FormEvent, useEffect } from "react";
+import { useState, FormEvent, useEffect, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/shared/context/AuthContext";
 import { apiClient, safeReturnTo } from "@/shared/api/serverClient";
+import { extractApiErrorMessage, isBackendUnavailableError, isCanceledRequestError } from "@/shared/utils/apiError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { Lock, Mail, Terminal, Shield, Fingerprint, Cpu } from "lucide-react";
+import { Lock, Mail, Terminal, Shield, Fingerprint, AlertCircle } from "lucide-react";
 import { version } from "../../package.json";
 
 export default function Login() {
@@ -23,6 +24,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const [backendUnavailable, setBackendUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
@@ -33,18 +35,30 @@ export default function Login() {
     ?? safeReturnTo(previous && previous.pathname + (previous.search || "") + (previous.hash || ""))
     ?? "/";
 
+  const checkBackendDefaults = useCallback((signal?: AbortSignal) => {
+    return apiClient.get("/config/defaults", { signal })
+      .then(({ data }) => {
+        setBackendUnavailable(false);
+        setRegistrationEnabled(data.publicRegistrationEnabled !== false);
+      })
+      .catch((error) => {
+        if (isCanceledRequestError(error)) return;
+        if (isBackendUnavailableError(error)) {
+          setBackendUnavailable(true);
+        }
+      });
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
-    apiClient.get("/config/defaults", { signal: controller.signal })
-      .then(({ data }) => setRegistrationEnabled(data.publicRegistrationEnabled !== false))
-      .catch(() => {});
+    void checkBackendDefaults(controller.signal);
     const savedEmail = localStorage.getItem("remembered_email");
     if (savedEmail) {
       setEmail(savedEmail);
       setRememberMe(true);
     }
     return () => controller.abort();
-  }, []);
+  }, [checkBackendDefaults]);
 
   useEffect(() => {
     if (isAuthenticated && !loading) {
@@ -66,6 +80,8 @@ export default function Login() {
         },
       });
 
+      setBackendUnavailable(false);
+
       if (rememberMe) {
         localStorage.setItem("remembered_email", email);
       } else {
@@ -79,16 +95,13 @@ export default function Login() {
         return;
       }
       toast.success(translate("auth:signedIn"));
-    } catch (error: any) {
-      const detail = error.response?.data?.detail;
-      if (Array.isArray(detail)) {
-        const messages = detail.map((err: any) => err.msg || err.message || JSON.stringify(err)).join('; ');
-        toast.error(messages || translate("auth:signInFailed"));
-      } else if (detail && typeof detail === 'object') {
-        toast.error(detail.msg || detail.message || JSON.stringify(detail));
-      } else {
-        toast.error(detail || translate("auth:signInFailedCheckYourEmailAndPassword"));
+    } catch (error: unknown) {
+      if (isBackendUnavailableError(error)) {
+        setBackendUnavailable(true);
       }
+      toast.error(
+        extractApiErrorMessage(error, translate("auth:signInFailedCheckYourEmailAndPassword"))
+      );
     } finally {
       setLoading(false);
     }
@@ -138,7 +151,7 @@ export default function Login() {
         </div>
         <div className="flex items-center gap-2">
           <Fingerprint className="w-4 h-4" />
-          <span>AUTH: READY</span>
+          <span>{backendUnavailable ? translate("auth:backendStatusOffline") : "AUTH: READY"}</span>
         </div>
       </div>
 
@@ -197,6 +210,28 @@ export default function Login() {
           </div>
 
           <div className="p-6">
+            {backendUnavailable && (
+              <div
+                role="alert"
+                className="mb-5 p-3 rounded-lg border border-destructive/50 bg-destructive/10 text-sm space-y-2"
+              >
+                <div className="flex items-start gap-2 text-destructive font-semibold">
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span>{translate("auth:backendUnavailableTitle")}</span>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {translate("auth:backendUnavailableDescription")}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void checkBackendDefaults()}
+                >
+                  {translate("common:retry")}
+                </Button>
+              </div>
+            )}
             <form onSubmit={handleSubmit} className="flex flex-col gap-5">
               <div className="space-y-2">
                 <Label

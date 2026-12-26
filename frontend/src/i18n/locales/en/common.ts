@@ -241,5 +241,7 @@ export default {
   "warning": "Warning",
   "youDoNotHavePermissionToPerformThisAction": "You do not have permission to perform this action",
   "yourSessionIsMissingOrHasExpiredSignIn": "Your session is missing or has expired. Sign in again.",
-  "zipUpload": "ZIP upload"
+  "zipUpload": "ZIP upload",
+  "backendUnavailable": "Cannot reach the backend service. Verify the backend container is running (run docker compose logs --tail=50 backend to check startup errors).",
+  "backendUnavailableWithStatus": "Backend service unavailable (HTTP {{status}}). Check that the backend container started cleanly (run docker compose logs --tail=50 backend)."
 };

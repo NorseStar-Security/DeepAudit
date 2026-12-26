@@ -387,12 +387,18 @@ docker pull ghcr.nju.edu.cn/lintsinghua/deepaudit-sandbox:latest
 # 1. 克隆项目
 git clone --branch master https://github.com/lintsinghua/DeepAudit.git && cd DeepAudit
 
-# 2. 配置环境变量
+# 2. 初始化配置文件（必填 SECRET_KEY、BOOTSTRAP_ADMIN_EMAIL、BOOTSTRAP_ADMIN_PASSWORD）
 cp backend/env.example backend/.env
-# 编辑 backend/.env，填入 SECRET_KEY、管理员初始化配置和 LLM API Key
+# 生成并写入随机 32 字节 SECRET_KEY（也可用 openssl rand -hex 32 手动填入）
+sed -i.bak "s|^SECRET_KEY=$|SECRET_KEY=$(openssl rand -hex 32)|" backend/.env && rm -f backend/.env.bak
+# 编辑 backend/.env，填写 BOOTSTRAP_ADMIN_EMAIL、BOOTSTRAP_ADMIN_PASSWORD（12-72 字节）及可选的 LLM API Key
 
-# 3. 一键启动（首次启动会自动构建沙箱镜像，可能需要几分钟）
+# 3. 启动服务（首次启动会自动构建沙箱镜像，前端会在后端健康检查通过后启动）
 docker compose up -d
+
+# 4. 确认后端已健康运行（若启动失败，查看缺失配置或报错原因）
+docker compose ps
+docker compose logs --tail=50 backend
 ```
 
 ### 方式三：本地源码开发

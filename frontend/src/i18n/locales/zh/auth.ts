@@ -84,5 +84,8 @@ export default {
   "updating": "更新中...",
   "useAtLeast6Characters": "密码长度至少6位",
   "verifying": "验证中...",
-  "yourName": "您的姓名"
+  "yourName": "您的姓名",
+  "backendStatusOffline": "AUTH: OFFLINE",
+  "backendUnavailableTitle": "后端服务未就绪或无法连接",
+  "backendUnavailableDescription": "登录请求无法到达后端 API（可能是首次启动缺少 SECRET_KEY 或 BOOTSTRAP_ADMIN_* 配置导致后端退出）。请执行 docker compose logs --tail=50 backend 查看启动日志并重试。"
 };

@@ -72,6 +72,10 @@ services:
       - GIT_ALLOWED_HOSTS
       - SSH_ALLOWED_HOSTS
       - SCAN_EXTRA_EXTENSIONS
+      - ZIP_MAX_FILE_BYTES
+      - ZIP_MAX_EXTRACTED_BYTES
+      - ZIP_MAX_ENTRIES
+      - ZIP_MAX_COMPRESSION_RATIO
       # LLM 配置 - 请根据需要修改
       - LLM_PROVIDER=${LLM_PROVIDER:-openai}
       - LLM_MODEL=${LLM_MODEL:-}
@@ -103,6 +107,12 @@ services:
         condition: service_healthy
       db-migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     networks:
       - deepaudit-network
 
@@ -133,7 +143,8 @@ services:
       - https_proxy=
       - NO_PROXY=*
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     networks:
       - deepaudit-network
 
